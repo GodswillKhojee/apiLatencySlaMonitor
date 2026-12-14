@@ -19,6 +19,7 @@ A Node.js project for monitoring API latency and error rates against configured 
 - `tests/testDateUtils.js` demonstrates the consecutive-day helper with sample dates.
 - `tests/testPercentageSpike.js` demonstrates percentage-spike alert detection with sample records.
 - `tests/testErrorBudgetBurn.js` demonstrates error-budget-burn detection with sample records.
+- `tests/testP95Volatility.js` demonstrates p95-volatility alert detection with sample records.
 
 ## Telemetry Data
 
@@ -99,6 +100,20 @@ In `api-latency-monitor/rules.json`, rule `3` applies this check to `/v1/payment
 
 ```bash
 node tests/testErrorBudgetBurn.js
+```
+
+This script logs the result for manual inspection; it is not an automated Jest test.
+
+## P95 Volatility Rule
+
+The `api-latency-monitor/src/rules/p95Volatility.js` module exports `checkP95Volatility(records, rule)`. It evaluates rolling windows of `window_days` records, including the current record, and skips a window if its dates are not consecutive. For each valid window, it subtracts the lowest `p95_ms` value from the highest. If this range is strictly greater than `max_range_ms`, it emits an alert for the window's last date. It can emit an alert for every qualifying window and does not apply a cooldown. The records should be chronologically ordered and correspond to the rule's endpoint.
+
+Rule `4` in `api-latency-monitor/rules.json` checks `/v1/orders` over four consecutive days and alerts when the p95 range exceeds 120 ms. The current telemetry contains only one `/v1/orders` record, so there is not enough data for a complete window.
+
+`tests/testP95Volatility.js` demonstrates a triggering case with four consecutive dates. Its p95 values range from 240 ms to 370 ms, a 130 ms range that exceeds the 120 ms limit, so it prints an alert for September 4. Run this standalone example from the `api-latency-monitor/` directory:
+
+```bash
+node tests/testP95Volatility.js
 ```
 
 This script logs the result for manual inspection; it is not an automated Jest test.
