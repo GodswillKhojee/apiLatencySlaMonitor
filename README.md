@@ -12,7 +12,11 @@ A Node.js project for monitoring API latency and error rates against configured 
 - `telemetry.csv` contains sample daily API latency and error telemetry.
 - `rules.json` contains the monitor's alert rules.
 - `src/parser.js` provides helpers for loading telemetry and rule data.
+- `src/processor.js` sorts telemetry by date and groups it by endpoint.
+- `src/dateUtils.js` provides a helper for checking whether two dates are consecutive.
 - `tests/testValidator.js` is a standalone smoke check that runs the parser and validators against the sample files.
+- `tests/testProcessor.js` is a standalone smoke check that parses, validates, and processes sample telemetry.
+- `tests/testDateUtils.js` demonstrates the consecutive-day helper with sample dates.
 
 ## Telemetry Data
 
@@ -65,6 +69,50 @@ Supported rule types and their required parameters are:
 | `error_budget_burn` | `window_days` (positive integer), `max_avg_error_rate` (between `0` and `1`) |
 | `p95_volatility` | `window_days` (positive integer), `max_range_ms` (non-negative) |
 
+## SLA Breach Rule
+
+The `api-latency-monitor/src/rules/slaBreach.js` module exports `checkSlaBreach(records, rule)`. It expects chronologically ordered records for the rule's endpoint and returns an array of alerts (empty when no alert is triggered).
+
+For each record, the rule increments a counter when `p95_ms` is strictly greater than `rule.max_ms`; a value at or below the limit resets the counter. A gap in dates also resets it. When the counter reaches `rule.consecutive_days`, the rule checks that at least `rule.cooldown_days` have elapsed since the previous alert, then emits an alert with the date, rule ID, endpoint, and type. A continuous breach streak triggers at the configured day count, not on every later day in that same streak.
+
+For the configured `/v1/payments` rule, the limit is 300 ms for two consecutive days, with a three-day cooldown. The sample measurements exceed the limit on September 2 and 3, so they trigger an alert on September 3. September 4 is below the limit and resets the streak; the September 5 and 6 measurements trigger another alert on September 6, after the cooldown has elapsed.
+
+## Telemetry Processing
+
+The `api-latency-monitor/src/processor.js` module exports `processTelemetry(records)`. It creates a sorted copy of the input records (ascending by date), groups the records by endpoint, and returns an object whose endpoint keys map to arrays of records. The original input array is not reordered. This prepares the data for endpoint-by-endpoint SLA analysis; it does not evaluate rules or create alerts.
+
+### How It Works
+
+1. Copies the input array and sorts the copy by its `date` string. The `YYYY-MM-DD` format sorts chronologically.
+2. Walks through the sorted records and adds each one to the array for its `endpoint`.
+3. Returns the grouped records, keeping each endpoint's records in date order.
+
+For example, the result has this shape:
+
+```js
+{
+  "/v1/payments": [
+    { date: "2026-09-01", endpoint: "/v1/payments", p95_ms: 180, error_rate: 0.004 },
+    { date: "2026-09-02", endpoint: "/v1/payments", p95_ms: 310, error_rate: 0.006 }
+  ],
+  "/v1/orders": [
+    { date: "2026-09-01", endpoint: "/v1/orders", p95_ms: 240, error_rate: 0.012 }
+  ]
+}
+```
+
+## Date Utilities
+
+The `api-latency-monitor/src/dateUtils.js` module exports `isConsecutiveDay(previousDate, currentDate)`. It parses both dates at midnight UTC and returns `true` when `currentDate` is exactly one day after `previousDate`; otherwise it returns `false`. This helper can support SLA rules that require consecutive days of latency or error-rate breaches.
+
+The `tests/testDateUtils.js` script demonstrates one consecutive date pair and one pair with a gap. Run it from the `api-latency-monitor/` directory:
+
+```bash
+node tests/testDateUtils.js
+```
+
+This script logs the results for manual inspection; it does not contain automated assertions or validate date inputs.
+
 ## Requirements
 
 - Node.js 22 or newer
@@ -98,3 +146,13 @@ node tests/testValidator.js
 ```
 
 The script loads `telemetry.csv` and `rules.json`, passes the parsed data to `validateTelemetry()` and `validateRules()`, then prints the cleaned telemetry and validated rules when successful. If validation throws an error, it prints a failure message. This is a manual integration check, separate from the Jest test suite.
+
+## Running the Processor Smoke Check
+
+From the `api-latency-monitor/` directory, run:
+
+```bash
+node tests/testProcessor.js
+```
+
+The script loads and validates the sample telemetry, passes it to `processTelemetry()`, and prints the resulting endpoint-grouped data as formatted JSON. This is a manual smoke check, separate from the Jest test suite.
