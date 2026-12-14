@@ -93,7 +93,9 @@ node tests/testPercentageSpike.js
 
 The `api-latency-monitor/src/rules/errorBudgetBurn.js` module exports `checkErrorBudgetBurn(records, rule)`. It evaluates rolling windows of `window_days` records, including the current record. A window is considered only when all its dates are consecutive. The rule averages the window's `error_rate` values and emits an alert for the window's last date when the average is strictly greater than `max_avg_error_rate`. It can alert on each qualifying window; it has no cooldown. The records should be in chronological order and correspond to the rule's endpoint.
 
-The configured `/v1/payments` rule checks seven days and alerts when average error rate exceeds `0.015`. `tests/testErrorBudgetBurn.js` demonstrates this with seven consecutive dates: the error rates average `0.016`, so it produces an alert for September 7. Run the standalone example from the `api-latency-monitor/` directory:
+In `api-latency-monitor/rules.json`, rule `3` applies this check to `/v1/payments` with `window_days: 7` and `max_avg_error_rate: 0.015` (1.5%). It triggers only when the seven-day average is greater than 1.5%. The current `telemetry.csv` has only six consecutive payment records, so it does not yet provide a complete window for this configured rule.
+
+`tests/testErrorBudgetBurn.js` demonstrates a triggering case using seven consecutive dates: its error rates average `0.016` (1.6%), so it produces an alert for September 7. Run the standalone example from the `api-latency-monitor/` directory:
 
 ```bash
 node tests/testErrorBudgetBurn.js
