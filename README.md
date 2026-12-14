@@ -18,6 +18,7 @@ A Node.js project for monitoring API latency and error rates against configured 
 - `tests/testProcessor.js` is a standalone smoke check that parses, validates, and processes sample telemetry.
 - `tests/testDateUtils.js` demonstrates the consecutive-day helper with sample dates.
 - `tests/testPercentageSpike.js` demonstrates percentage-spike alert detection with sample records.
+- `tests/testErrorBudgetBurn.js` demonstrates error-budget-burn detection with sample records.
 
 ## Telemetry Data
 
@@ -87,6 +88,18 @@ The configured `/v1/orders` rule uses a five-day window, a minimum baseline of 2
 ```bash
 node tests/testPercentageSpike.js
 ```
+
+## Error Budget Burn Rule
+
+The `api-latency-monitor/src/rules/errorBudgetBurn.js` module exports `checkErrorBudgetBurn(records, rule)`. It evaluates rolling windows of `window_days` records, including the current record. A window is considered only when all its dates are consecutive. The rule averages the window's `error_rate` values and emits an alert for the window's last date when the average is strictly greater than `max_avg_error_rate`. It can alert on each qualifying window; it has no cooldown. The records should be in chronological order and correspond to the rule's endpoint.
+
+The configured `/v1/payments` rule checks seven days and alerts when average error rate exceeds `0.015`. `tests/testErrorBudgetBurn.js` demonstrates this with seven consecutive dates: the error rates average `0.016`, so it produces an alert for September 7. Run the standalone example from the `api-latency-monitor/` directory:
+
+```bash
+node tests/testErrorBudgetBurn.js
+```
+
+This script logs the result for manual inspection; it is not an automated Jest test.
 
 ## Telemetry Processing
 
