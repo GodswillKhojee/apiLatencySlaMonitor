@@ -17,6 +17,7 @@ A Node.js project for monitoring API latency and error rates against configured 
 - `tests/testValidator.js` is a standalone smoke check that runs the parser and validators against the sample files.
 - `tests/testProcessor.js` is a standalone smoke check that parses, validates, and processes sample telemetry.
 - `tests/testDateUtils.js` demonstrates the consecutive-day helper with sample dates.
+- `tests/testPercentageSpike.js` demonstrates percentage-spike alert detection with sample records.
 
 ## Telemetry Data
 
@@ -76,6 +77,16 @@ The `api-latency-monitor/src/rules/slaBreach.js` module exports `checkSlaBreach(
 For each record, the rule increments a counter when `p95_ms` is strictly greater than `rule.max_ms`; a value at or below the limit resets the counter. A gap in dates also resets it. When the counter reaches `rule.consecutive_days`, the rule checks that at least `rule.cooldown_days` have elapsed since the previous alert, then emits an alert with the date, rule ID, endpoint, and type. A continuous breach streak triggers at the configured day count, not on every later day in that same streak.
 
 For the configured `/v1/payments` rule, the limit is 300 ms for two consecutive days, with a three-day cooldown. The sample measurements exceed the limit on September 2 and 3, so they trigger an alert on September 3. September 4 is below the limit and resets the streak; the September 5 and 6 measurements trigger another alert on September 6, after the cooldown has elapsed.
+
+## Percentage Spike Rule
+
+The `api-latency-monitor/src/rules/percentageSpike.js` module exports `checkPercentageSpike(records, rule)`. For each date with enough history, it checks that the preceding `window_days` records and the current record form consecutive days. It averages the previous records' `p95_ms` values, skips the comparison if that baseline is below `min_baseline_ms`, and calculates the current reading's percentage increase over the baseline. If the increase meets or exceeds `increase_pct`, the function adds an alert containing the date, rule ID, endpoint, and rule type. It assumes records are already in date order and does not apply a cooldown.
+
+The configured `/v1/orders` rule uses a five-day window, a minimum baseline of 200 ms, and a 25% increase threshold. `tests/testPercentageSpike.js` demonstrates the calculation with six consecutive dates: the first five readings average 200 ms, and the sixth reading is 260 ms (30% above baseline), producing an alert for September 6. This is a standalone example script, not an automated Jest test. Run it from the `api-latency-monitor/` directory:
+
+```bash
+node tests/testPercentageSpike.js
+```
 
 ## Telemetry Processing
 
