@@ -2,6 +2,8 @@ function checkP95Volatility(records, rule) {
     const alerts = [];
     const windowDays = rule.window_days;
 
+    let wasAboveThreshold = false;
+
     for (let i = 0; i < records.length; i++) {
 
         // We need a complete window including today
@@ -36,6 +38,7 @@ function checkP95Volatility(records, rule) {
         }
 
         if (!validWindow) {
+            wasAboveThreshold = false;
             continue;
         }
 
@@ -50,7 +53,9 @@ function checkP95Volatility(records, rule) {
         const volatility = maximum - minimum;
 
         // Check threshold
-        if (volatility > rule.max_range_ms) {
+        const isAboveThreshold = volatility > rule.max_range_ms;
+
+        if (isAboveThreshold && !wasAboveThreshold) {
             alerts.push({
                 date: records[i].date,
                 ruleId: rule.id,
@@ -58,6 +63,8 @@ function checkP95Volatility(records, rule) {
                 type: rule.type
             });
         }
+
+        wasAboveThreshold = isAboveThreshold;
     }
 
     return alerts;

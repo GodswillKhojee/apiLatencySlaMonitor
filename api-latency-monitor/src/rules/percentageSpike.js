@@ -2,6 +2,7 @@ function checkPercentageSpike(records, rule) {
     const alerts = [];
 
     const windowDays = rule.window_days;
+    let wasAboveThreshold = false;
 
     for (let i = 0; i < records.length; i++) {
 
@@ -53,6 +54,7 @@ function checkPercentageSpike(records, rule) {
         }
 
         if (!validWindow) {
+            wasAboveThreshold = false;
             continue;
         }
 
@@ -65,7 +67,8 @@ function checkPercentageSpike(records, rule) {
         const baseline = total / windowDays;
 
         // Check minimum baseline
-        if (baseline < rule.min_baseline_ms) {
+        if (baseline <= 0 || baseline < rule.min_baseline_ms) {
+            wasAboveThreshold = false;
             continue;
         }
 
@@ -74,7 +77,9 @@ function checkPercentageSpike(records, rule) {
             ((records[i].p95_ms - baseline) / baseline) * 100;
 
         // Check percentage threshold
-        if (increase >= rule.increase_pct) {
+        const isAboveThreshold = increase >= rule.increase_pct;
+
+        if (isAboveThreshold && !wasAboveThreshold) {
             alerts.push({
                 date: records[i].date,
                 ruleId: rule.id,
@@ -82,6 +87,8 @@ function checkPercentageSpike(records, rule) {
                 type: rule.type
             });
         }
+
+        wasAboveThreshold = isAboveThreshold;
     }
 
     return alerts;

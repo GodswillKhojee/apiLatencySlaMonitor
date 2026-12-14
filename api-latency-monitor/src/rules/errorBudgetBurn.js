@@ -2,6 +2,7 @@ function checkErrorBudgetBurn(records, rule) {
     const alerts = [];
     const windowDays = rule.window_days;
 
+    let wasAboveThreshold = false;
     for (let i = 0; i < records.length; i++) {
 
         // We need a complete window including today
@@ -36,6 +37,7 @@ function checkErrorBudgetBurn(records, rule) {
         }
 
         if (!validWindow) {
+            wasAboveThreshold = false;
             continue;
         }
 
@@ -48,7 +50,10 @@ function checkErrorBudgetBurn(records, rule) {
         const average = total / windowDays;
 
         // Check threshold
-        if (average > rule.max_avg_error_rate) {
+        const isAboveThreshold =
+            average > rule.max_avg_error_rate;
+
+        if (isAboveThreshold && !wasAboveThreshold) {
             alerts.push({
                 date: records[i].date,
                 ruleId: rule.id,
@@ -56,6 +61,8 @@ function checkErrorBudgetBurn(records, rule) {
                 type: rule.type
             });
         }
+
+        wasAboveThreshold = isAboveThreshold;
     }
 
     return alerts;

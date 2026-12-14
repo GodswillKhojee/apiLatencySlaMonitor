@@ -14,12 +14,7 @@ A Node.js project for monitoring API latency and error rates against configured 
 - `src/parser.js` provides helpers for loading telemetry and rule data.
 - `src/processor.js` sorts telemetry by date and groups it by endpoint.
 - `src/dateUtils.js` provides a helper for checking whether two dates are consecutive.
-- `tests/testValidator.js` is a standalone smoke check that runs the parser and validators against the sample files.
-- `tests/testProcessor.js` is a standalone smoke check that parses, validates, and processes sample telemetry.
-- `tests/testDateUtils.js` demonstrates the consecutive-day helper with sample dates.
-- `tests/testPercentageSpike.js` demonstrates percentage-spike alert detection with sample records.
-- `tests/testErrorBudgetBurn.js` demonstrates error-budget-burn detection with sample records.
-- `tests/testP95Volatility.js` demonstrates p95-volatility alert detection with sample records.
+- Jest suites in `tests/` cover parsing, validation, processing, date utilities, rule handlers, and end-to-end alert generation.
 
 ## Telemetry Data
 
@@ -32,7 +27,7 @@ The `api-latency-monitor/telemetry.csv` file provides sample daily API metrics w
 | `p95_ms` | 95th percentile latency in milliseconds |
 | `error_rate` | Fraction of requests that resulted in errors |
 
-Example records include `/v1/payments` latency data from September 1 through September 6, 2026 and one `/v1/orders` record from September 1, 2026.
+The sample contains 18 records spanning September 1 through September 9, 2026, with daily measurements for both `/v1/payments` and `/v1/orders`.
 
 ## CSV and Rules Parsing
 
@@ -76,47 +71,35 @@ Supported rule types and their required parameters are:
 
 The `api-latency-monitor/src/rules/slaBreach.js` module exports `checkSlaBreach(records, rule)`. It expects chronologically ordered records for the rule's endpoint and returns an array of alerts (empty when no alert is triggered).
 
-For each record, the rule increments a counter when `p95_ms` is strictly greater than `rule.max_ms`; a value at or below the limit resets the counter. A gap in dates also resets it. When the counter reaches `rule.consecutive_days`, the rule checks that at least `rule.cooldown_days` have elapsed since the previous alert, then emits an alert with the date, rule ID, endpoint, and type. A continuous breach streak triggers at the configured day count, not on every later day in that same streak.
+For each record, the rule increments a counter when `p95_ms` is strictly greater than `rule.max_ms`; a value at or below the limit resets the counter and the current breach-alert state. A gap in dates resets the consecutive-day counter. Once the counter reaches `rule.consecutive_days`, the rule checks whether `rule.cooldown_days` have elapsed since the last alert. If the cooldown has not elapsed, it retries on later above-limit records; the breach is marked alerted only when an alert is actually emitted. This avoids marking a cooldown-suppressed alert as fired.
 
-For the configured `/v1/payments` rule, the limit is 300 ms for two consecutive days, with a three-day cooldown. The sample measurements exceed the limit on September 2 and 3, so they trigger an alert on September 3. September 4 is below the limit and resets the streak; the September 5 and 6 measurements trigger another alert on September 6, after the cooldown has elapsed.
+For the configured `/v1/payments` rule, the limit is 300 ms for two consecutive days, with a three-day cooldown. The sample measurements exceed the limit on September 2 and 3, triggering an alert on September 3. September 4 and later measurements are below the limit, so the sample produces no further SLA-breach alert. `tests/slaBreach.test.js` checks consecutive breaches and cooldown behavior.
 
 ## Percentage Spike Rule
 
-The `api-latency-monitor/src/rules/percentageSpike.js` module exports `checkPercentageSpike(records, rule)`. For each date with enough history, it checks that the preceding `window_days` records and the current record form consecutive days. It averages the previous records' `p95_ms` values, skips the comparison if that baseline is below `min_baseline_ms`, and calculates the current reading's percentage increase over the baseline. If the increase meets or exceeds `increase_pct`, the function adds an alert containing the date, rule ID, endpoint, and rule type. It assumes records are already in date order and does not apply a cooldown.
+The `api-latency-monitor/src/rules/percentageSpike.js` module exports `checkPercentageSpike(records, rule)`. For each date with enough history, it checks that the preceding `window_days` records and the current record form consecutive days. It averages the previous records' `p95_ms` values and skips the comparison if the baseline is zero or negative, or below `min_baseline_ms`. Skipping a non-positive baseline avoids division by zero when calculating the percentage increase and resets the prior spike state. Otherwise, if the increase meets or exceeds `increase_pct`, the function adds an alert containing the date, rule ID, endpoint, and rule type. It assumes records are already in date order and does not apply a cooldown.
 
-The configured `/v1/orders` rule uses a five-day window, a minimum baseline of 200 ms, and a 25% increase threshold. `tests/testPercentageSpike.js` demonstrates the calculation with six consecutive dates: the first five readings average 200 ms, and the sixth reading is 260 ms (30% above baseline), producing an alert for September 6. This is a standalone example script, not an automated Jest test. Run it from the `api-latency-monitor/` directory:
-
-```bash
-node tests/testPercentageSpike.js
-```
+The configured `/v1/orders` rule uses a five-day window, a minimum baseline of 200 ms, and a 25% increase threshold. `tests/percentageSpike.test.js` checks the spike calculation, recovery behavior, and the zero-baseline edge case.
 
 ## Error Budget Burn Rule
 
-The `api-latency-monitor/src/rules/errorBudgetBurn.js` module exports `checkErrorBudgetBurn(records, rule)`. It evaluates rolling windows of `window_days` records, including the current record. A window is considered only when all its dates are consecutive. The rule averages the window's `error_rate` values and emits an alert for the window's last date when the average is strictly greater than `max_avg_error_rate`. It can alert on each qualifying window; it has no cooldown. The records should be in chronological order and correspond to the rule's endpoint.
+The `api-latency-monitor/src/rules/errorBudgetBurn.js` module exports `checkErrorBudgetBurn(records, rule)`. It evaluates rolling windows of `window_days` records, including the current record. A window is considered only when all its dates are consecutive. The rule averages the window's `error_rate` values and emits an alert for the window's last date when the average is strictly greater than `max_avg_error_rate`. It alerts when a window first crosses above the threshold, then waits for a window at or below the threshold before alerting again; it has no cooldown. The records should be in chronological order and correspond to the rule's endpoint.
 
-In `api-latency-monitor/rules.json`, rule `3` applies this check to `/v1/payments` with `window_days: 7` and `max_avg_error_rate: 0.015` (1.5%). It triggers only when the seven-day average is greater than 1.5%. The current `telemetry.csv` has only six consecutive payment records, so it does not yet provide a complete window for this configured rule.
+In `api-latency-monitor/rules.json`, rule `3` applies this check to `/v1/payments` with `window_days: 7` and `max_avg_error_rate: 0.015` (1.5%). It triggers only when the seven-day average is greater than 1.5%. The sample data has nine consecutive payment records; its first complete window averages about `0.0197` (1.97%), crossing the threshold on September 7.
 
-`tests/testErrorBudgetBurn.js` demonstrates a triggering case using seven consecutive dates: its error rates average `0.016` (1.6%), so it produces an alert for September 7. Run the standalone example from the `api-latency-monitor/` directory:
-
-```bash
-node tests/testErrorBudgetBurn.js
-```
-
-This script logs the result for manual inspection; it is not an automated Jest test.
+`tests/errorBudgetBurn.test.js` checks threshold detection and alert suppression during a sustained burn, including a new alert after the average recovers and crosses the threshold again.
 
 ## P95 Volatility Rule
 
 The `api-latency-monitor/src/rules/p95Volatility.js` module exports `checkP95Volatility(records, rule)`. It evaluates rolling windows of `window_days` records, including the current record, and skips a window if its dates are not consecutive. For each valid window, it subtracts the lowest `p95_ms` value from the highest. If this range is strictly greater than `max_range_ms`, it emits an alert for the window's last date. It can emit an alert for every qualifying window and does not apply a cooldown. The records should be chronologically ordered and correspond to the rule's endpoint.
 
-Rule `4` in `api-latency-monitor/rules.json` checks `/v1/orders` over four consecutive days and alerts when the p95 range exceeds 120 ms. The current telemetry contains only one `/v1/orders` record, so there is not enough data for a complete window.
+Rule `4` in `api-latency-monitor/rules.json` checks `/v1/orders` over four consecutive days and alerts when the p95 range exceeds 120 ms. In the sample, September 6 through 9 range from 180 ms to 320 ms, producing an alert on September 9. `tests/p95Volatility.test.js` checks detection and skips windows with date gaps.
 
-`tests/testP95Volatility.js` demonstrates a triggering case with four consecutive dates. Its p95 values range from 240 ms to 370 ms, a 130 ms range that exceeds the 120 ms limit, so it prints an alert for September 4. Run this standalone example from the `api-latency-monitor/` directory:
+## Alert Generation
 
-```bash
-node tests/testP95Volatility.js
-```
+The `api-latency-monitor/src/alertGenerator.js` module exports `generateAlerts(groupedData, rules)`. For each rule, it selects that endpoint's grouped telemetry, dispatches to the checker for the rule type, and adds the full rule configuration to each generated alert. It then sorts alerts by date and rule ID. Unknown rule types throw an error; if an endpoint has no records, that rule produces no alerts.
 
-This script logs the result for manual inspection; it is not an automated Jest test.
+`tests/alerts.test.js` verifies the end-to-end sequence: load telemetry and rules, validate them, group telemetry, generate alerts, and confirm the alerts are sorted and include their matching rule configuration.
 
 ## Telemetry Processing
 
@@ -146,13 +129,7 @@ For example, the result has this shape:
 
 The `api-latency-monitor/src/dateUtils.js` module exports `isConsecutiveDay(previousDate, currentDate)`. It parses both dates at midnight UTC and returns `true` when `currentDate` is exactly one day after `previousDate`; otherwise it returns `false`. This helper can support SLA rules that require consecutive days of latency or error-rate breaches.
 
-The `tests/testDateUtils.js` script demonstrates one consecutive date pair and one pair with a gap. Run it from the `api-latency-monitor/` directory:
-
-```bash
-node tests/testDateUtils.js
-```
-
-This script logs the results for manual inspection; it does not contain automated assertions or validate date inputs.
+`tests/dateUtils.test.js` checks both consecutive dates and dates with a gap.
 
 ## Requirements
 
@@ -169,31 +146,30 @@ npm install
 ## Running the Project
 
 ```bash
-npm start
+npm start -- telemetry.csv rules.json
+```
+
+You can also run the entry point directly:
+
+```bash
+node src/index.js telemetry.csv rules.json
+```
+
+The CLI requires paths to both the telemetry CSV and rules JSON. It loads and validates the files, sorts and groups telemetry by endpoint, evaluates each endpoint's configured rules, and prints any alerts. File-reading or validation errors are printed to stderr and set a failing process exit code. If there are no alerts, it prints nothing.
+
+Alerts are formatted as aligned lines containing the date, rule ID, endpoint, and a short description of the rule threshold. For the current sample files, output looks like:
+
+```text
+2026-09-03  1   /v1/payments      sla_breach > 300ms (2d)
+2026-09-06  2   /v1/orders        pct_spike >= 25% (5d)
+2026-09-07  3   /v1/payments      error_budget_burn > 0.015 (7d)
+2026-09-09  4   /v1/orders        p95_volatility > 120ms (4d)
 ```
 
 ## Running Tests
 
 ```bash
-npx jest
+npm test
 ```
 
-## Running the Validator Smoke Check
-
-From the `api-latency-monitor/` directory, run:
-
-```bash
-node tests/testValidator.js
-```
-
-The script loads `telemetry.csv` and `rules.json`, passes the parsed data to `validateTelemetry()` and `validateRules()`, then prints the cleaned telemetry and validated rules when successful. If validation throws an error, it prints a failure message. This is a manual integration check, separate from the Jest test suite.
-
-## Running the Processor Smoke Check
-
-From the `api-latency-monitor/` directory, run:
-
-```bash
-node tests/testProcessor.js
-```
-
-The script loads and validates the sample telemetry, passes it to `processTelemetry()`, and prints the resulting endpoint-grouped data as formatted JSON. This is a manual smoke check, separate from the Jest test suite.
+The Jest suites in `tests/` cover parsing, validation, processing, date utilities, all four rule handlers, and end-to-end alert generation.
